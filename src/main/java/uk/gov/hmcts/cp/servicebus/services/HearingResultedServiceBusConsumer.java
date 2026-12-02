@@ -131,8 +131,15 @@ public class HearingResultedServiceBusConsumer {
     }
 
     private String correlationIdOf(final ServiceBusReceivedMessage message) {
-        final String correlationId = message.getCorrelationId();
-        return correlationId != null ? correlationId : uuidService.randomString();
+        final String received = message.getCorrelationId();
+        final String correlationId;
+        if (received == null || received.isBlank()) {
+            correlationId = uuidService.randomString();
+            log.info("No correlation ID on message, generated {}", correlationId);
+        } else {
+            correlationId = received;
+        }
+        return correlationId;
     }
 
     private void handle(final ServiceBusReceivedMessageContext context, final ServiceBusReceivedMessage message,

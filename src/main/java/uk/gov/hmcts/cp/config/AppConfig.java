@@ -5,6 +5,7 @@ import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
 import com.nimbusds.jose.proc.SecurityContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.ReactorClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import uk.gov.hmcts.cp.auth.EntraAuthProperties;
 import uk.gov.hmcts.cp.services.ClockService;
@@ -23,8 +24,11 @@ public class AppConfig {
     private static final long JWKS_MIN_REFRESH_INTERVAL_MILLIS = Duration.ofSeconds(30).toMillis();
 
     @Bean
-    public RestClient restClient(final OutboundTracingInterceptor outboundTracingInterceptor) {
-        return RestClient.builder()
+    public RestClient restClient(final RestClient.Builder restClientBuilder,
+                                 final OutboundTracingInterceptor outboundTracingInterceptor) {
+        // Pinned so the transport doesn't change when another HTTP client library joins the classpath
+        return restClientBuilder
+                .requestFactory(new ReactorClientHttpRequestFactory())
                 .requestInterceptor(outboundTracingInterceptor)
                 .build();
     }

@@ -51,7 +51,7 @@ public class TracingFilter extends OncePerRequestFilter {
     private String getCorrelationId(final HttpServletRequest request) {
         final String existingId = request.getHeader(CORRELATION_ID_KEY);
         final String correlationId;
-        if (existingId == null) {
+        if (existingId == null || existingId.isBlank()) {
             log.info("No 'X-Correlation-Id' header found. Generating Correlation ID.");
             correlationId = uuidService.randomString();
         } else {

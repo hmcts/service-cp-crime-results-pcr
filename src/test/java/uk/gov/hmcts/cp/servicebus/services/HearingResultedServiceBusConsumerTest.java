@@ -9,6 +9,8 @@ import com.azure.messaging.servicebus.ServiceBusMessage;
 import com.azure.messaging.servicebus.ServiceBusSenderClient;
 import com.azure.messaging.servicebus.models.DeadLetterOptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
@@ -17,6 +19,7 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.junit.jupiter.api.BeforeEach;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.MDC;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.ObjectMapper;
 import uk.gov.hmcts.cp.exceptions.IncompleteHearingDetailsException;
@@ -31,15 +34,18 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static uk.gov.hmcts.cp.filters.tracing.TracingFilter.CORRELATION_ID_KEY;
 
 @ExtendWith(MockitoExtension.class)
 class HearingResultedServiceBusConsumerTest {
@@ -262,6 +268,46 @@ class HearingResultedServiceBusConsumerTest {
 
         verify(senderClient).sendMessage(messageCaptor.capture());
         assertThat(messageCaptor.getValue().getCorrelationId()).isEqualTo(EXISTING_CORRELATION_ID);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    void processMessage_should_generateCorrelationId_whenMessageCorrelationIdIsBlank(final String blank) {
+        when(properties.getMaxTries()).thenReturn(24);
+        givenMessage(hearingResultedEventJson(), 1);
+        when(message.getCorrelationId()).thenReturn(blank);
+        givenGeneratedCorrelationId();
+        final AtomicReference<String> mdcDuringIngestion = new AtomicReference<>();
+        doAnswer(invocation -> {
+            mdcDuringIngestion.set(MDC.get(CORRELATION_ID_KEY));
+            throw new IncompleteHearingDetailsException(HEARING_ID);
+        }).when(ingestionService).ingestAndPersistOnce(HEARING_ID, HEARING_DAY);
+        when(retryService.getNextTryTime(1)).thenReturn(OffsetDateTime.parse("2026-07-28T10:00:02Z"));
+        when(clientFactory.senderClient()).thenReturn(senderClient);
+
+        consumer.processMessage(context);
+
+        assertThat(mdcDuringIngestion.get()).isEqualTo(GENERATED_CORRELATION_ID);
+        verify(senderClient).sendMessage(messageCaptor.capture());
+        assertThat(messageCaptor.getValue().getCorrelationId()).isEqualTo(GENERATED_CORRELATION_ID);
+        assertThat(MDC.get(CORRELATION_ID_KEY)).isNull();
+    }
+
+    @Test
+    void processMessage_should_restoreMessageCorrelationIdToMdc_andRemoveItAfterwards() {
+        givenMessage(hearingResultedEventJson(), null);
+        when(message.getCorrelationId()).thenReturn(EXISTING_CORRELATION_ID);
+        final AtomicReference<String> mdcDuringIngestion = new AtomicReference<>();
+        doAnswer(invocation -> {
+            mdcDuringIngestion.set(MDC.get(CORRELATION_ID_KEY));
+            return null;
+        }).when(ingestionService).ingestAndPersistOnce(HEARING_ID, HEARING_DAY);
+
+        consumer.processMessage(context);
+
+        assertThat(mdcDuringIngestion.get()).isEqualTo(EXISTING_CORRELATION_ID);
+        assertThat(MDC.get(CORRELATION_ID_KEY)).isNull();
+        verify(uuidService, never()).randomString();
     }
 
     @Test
