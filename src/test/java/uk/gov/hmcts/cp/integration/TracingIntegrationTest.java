@@ -13,6 +13,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import uk.gov.hmcts.cp.filters.tracing.CorrelationId;
+
 import static uk.gov.hmcts.cp.filters.tracing.TracingFilter.CORRELATION_ID_KEY;
 
 class TracingIntegrationTest extends IntegrationTestBase {
@@ -32,6 +34,34 @@ class TracingIntegrationTest extends IntegrationTestBase {
                 .andReturn();
 
         assertThat(result.getResponse().getHeader(CORRELATION_ID_KEY)).isEqualTo(TEST_CORRELATION_ID);
+    }
+
+    @Test
+    void request_with_blank_correlation_id_header_should_generate_one_in_response() throws Exception {
+        when(pcrResultsService.getPcrHearingResults(any(), any(), any())).thenReturn(List.of());
+
+        final MvcResult result = mockMvc.perform(getPcrHearingResultsRequest()
+                        .header(CORRELATION_ID_KEY, "   "))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        final String echoed = result.getResponse().getHeader(CORRELATION_ID_KEY);
+        assertThat(echoed).isNotBlank();
+        assertThat(CorrelationId.isValid(echoed)).isTrue();
+    }
+
+    @Test
+    void request_with_correlation_id_header_below_the_minimum_length_should_generate_one() throws Exception {
+        when(pcrResultsService.getPcrHearingResults(any(), any(), any())).thenReturn(List.of());
+
+        final MvcResult result = mockMvc.perform(getPcrHearingResultsRequest()
+                        .header(CORRELATION_ID_KEY, "too-short"))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        final String echoed = result.getResponse().getHeader(CORRELATION_ID_KEY);
+        assertThat(echoed).isNotEqualTo("too-short");
+        assertThat(CorrelationId.isValid(echoed)).isTrue();
     }
 
     @Test
