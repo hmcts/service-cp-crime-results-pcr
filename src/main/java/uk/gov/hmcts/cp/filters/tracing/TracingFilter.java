@@ -23,7 +23,7 @@ import java.net.URI;
 @AllArgsConstructor
 public class TracingFilter extends OncePerRequestFilter {
 
-    public static final String CORRELATION_ID_KEY = "X-Correlation-Id";
+    public static final String CORRELATION_ID_KEY = CorrelationId.HEADER;
 
     private final UUIDService uuidService;
 
@@ -49,13 +49,10 @@ public class TracingFilter extends OncePerRequestFilter {
     }
 
     private String getCorrelationId(final HttpServletRequest request) {
-        final String existingId = request.getHeader(CORRELATION_ID_KEY);
-        final String correlationId;
-        if (existingId == null) {
-            log.info("No 'X-Correlation-Id' header found. Generating Correlation ID.");
+        String correlationId = request.getHeader(CORRELATION_ID_KEY);
+        if (!CorrelationId.isValid(correlationId)) {
+            log.info("No usable X-Correlation-Id header. Generating Correlation ID.");
             correlationId = uuidService.randomString();
-        } else {
-            correlationId = existingId;
         }
         return correlationId;
     }
