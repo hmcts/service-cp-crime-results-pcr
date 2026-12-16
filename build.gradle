@@ -70,8 +70,8 @@ dependencies {
   // read-only from this service's side, no new cache write path introduced
   implementation 'org.springframework.boot:spring-boot-starter-data-redis'
 
-  implementation 'com.azure:azure-messaging-servicebus:7.19.1'
-  implementation 'com.azure:azure-identity:1.19.0'
+  implementation 'com.azure:azure-messaging-servicebus:7.19.2'
+  implementation 'com.azure:azure-identity:1.19.1'
   implementation 'org.awaitility:awaitility:4.4.0'
 
   implementation 'com.nimbusds:nimbus-jose-jwt:10.11.1' // Entra access token validation
