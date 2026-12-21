@@ -53,7 +53,7 @@ dependencies {
     exclude group: 'junit', module: 'junit'
     exclude group: 'org.junit.vintage', module: 'junit-vintage-engine'
   }
-  testImplementation 'org.wiremock:wiremock-standalone:3.13.2'
+  testImplementation 'org.wiremock:wiremock-standalone:3.13.3'
 
   implementation 'org.springframework.boot:spring-boot-starter-actuator'
   implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'
