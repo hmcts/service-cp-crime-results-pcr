@@ -15,23 +15,23 @@ public class ServiceBusProperties {
     // Fixed, not environment config — Terraform provisions this queue with an identical name everywhere.
     public static final String QUEUE_NAME = "pcr.hearing-resulted";
 
-    private final String adminConnectionString;
     private final String connectionString;
     private final boolean autoStartProcessors;
     private final int maxTries;
+    private final int maxDeliveryCount;
 
     public ServiceBusProperties(
-            @Value("${service-bus.admin-connection}") final String adminConnectionString,
             @Value("${service-bus.connection}") final String connectionString,
             @Value("${service-bus.auto-start-processors}") final boolean autoStartProcessors,
-            @Value("${service-bus.max-tries}") final int maxTries
+            @Value("${service-bus.max-tries}") final int maxTries,
+            @Value("${service-bus.max-delivery-count}") final int maxDeliveryCount
     ) {
-        log.info("ServiceBusProperties initialised queueName:{} autoStartProcessors:{} maxTries:{}",
-                QUEUE_NAME, autoStartProcessors, maxTries);
-        this.adminConnectionString = adminConnectionString;
+        log.info("ServiceBusProperties initialised queueName:{} autoStartProcessors:{} maxTries:{} maxDeliveryCount:{}",
+                QUEUE_NAME, autoStartProcessors, maxTries, maxDeliveryCount);
         this.connectionString = connectionString;
         this.autoStartProcessors = autoStartProcessors;
         this.maxTries = maxTries;
+        this.maxDeliveryCount = maxDeliveryCount;
     }
 
     public boolean isEmulator() {

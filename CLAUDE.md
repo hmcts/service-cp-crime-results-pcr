@@ -86,12 +86,13 @@ that looks arbitrary; it likely isn't.
   malformed payloads dead-letter immediately
 - `servicebus/config/ServiceBusProperties` — connection strings, `auto-start-processors` (test/
   local convenience only — gates whether the processor starts at all, unrelated to business
-  logic), `max-tries`
+  logic), `max-tries`, `max-delivery-count`
 - `servicebus/config/RetryServiceConfig` / `servicebus/services/ServiceBusRetryService` — holds
   and computes `service-bus.retry-durations`, clamping to the last configured delay once the
   attempt count exceeds the list
-- `servicebus/services/ServiceBusProvisioningService` — read-only queue-existence check at
-  startup; fails fast if Terraform hasn't provisioned `pcr.hearing-resulted` yet, never creates it
+- `servicebus/services/QueueAccessChecker` — peeks `pcr.hearing-resulted` and opens a send link at
+  startup; startup fails if either is refused. Terraform (`cpp-terraform-azurerm-servicebus`) creates
+  the queue and grants Sender and Receiver; the app has no Service Bus admin rights
 - `services/ingestion/ResultsIngestionService` — Redis-then-REST hearing lookup, single attempt
   (`ingestHearingResultsOnce`/`fetchIfComplete`) — no in-process retry, that now lives at the
   queue level (see `HearingResultedServiceBusConsumer` above). `ingestAndPersistOnce` additionally
@@ -222,6 +223,8 @@ run, in production or in tests; discovered the hard way when repository tests fa
 | `CP_BACKEND_URL` | Results Query API **and** Reference Data (`now-subscriptions`) base URL | `http://localhost:8081` |
 | `CJSCPPUID` | Client identity header sent to the Results Query API and Reference Data | `00000000-0000-0000-0000-000000000000` |
 | `REDIS_HOST` / `REDIS_PORT` | Hearing-result cache (read-only) | `localhost` / `6379` |
+| `AZURE_SERVICE_BUS_URI` | Service Bus namespace, e.g. `https://asb-dev-ccp-01.servicebus.windows.net` | local emulator |
+| `SERVICE_BUS_MAX_DELIVERY_COUNT` | Must match `max_delivery_count` on the queue in Terraform | `10` |
 | `rpe.AppInsightsInstrumentationKey` | Azure Application Insights key | `00000000-0000-0000-0000-000000000000` |
 | `AUTH_MODE` | Entra token validation rollout mode (`OFF`/`OBSERVE`/`ENFORCE`) — see `docs/Authentication.md` | `OFF` |
 | `AUTH_TENANT_ID` | Issuing Entra tenant id | blank (required once `AUTH_MODE` isn't `OFF`) |

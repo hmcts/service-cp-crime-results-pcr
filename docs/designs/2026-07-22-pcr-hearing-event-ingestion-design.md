@@ -131,22 +131,18 @@ sequenceDiagram
 
 ### 3.1 Event Grid → Service Bus
 
-Azure Service Bus is **one shared namespace per environment**
-(`sbdevamp01`, `sbsitamp01`, `sbprdamp01`, `sbprpamp01` —
-`cp-vp-aks-deploy/vp-config/*_values.yml`), not one namespace per service.
-Every onboarded service gets `AZURE_SERVICE_BUS_URI` and `Service Bus Data
-Owner` RBAC on that shared namespace automatically, via the standard
-deploy pipeline (`vp-deploy.yml`'s "Shared lookups (same for all
-services)" step) — no per-service provisioning request. This service
-self-creates its own queue at startup via the Service Bus Administration
-SDK once onboarded to `cp-vp-aks-deploy` the normal way — the same pattern
-`service-cp-crime-hearing-results-document-subscription` ("HRDS," a live
-sibling `service-cp-*`) already uses for its own queues against that same
-shared namespace (client construction below).
+Azure Service Bus is **one shared Common Platform namespace per environment**
+(`asb-dev-ccp-01` in DEV, `asb-sit-ccp-01` in SIT; the PRP and PRD names are
+to be confirmed), not one namespace per service. The namespace, the
+`pcr.hearing-resulted` queue and this service's `Azure Service Bus Data
+Sender` and `Azure Service Bus Data Receiver` roles on that queue are all
+declared in `cpp-terraform-azurerm-servicebus`. This service has no admin
+rights on the namespace and never creates a queue: at startup it peeks the
+queue and opens a send link to check its access.
 
 **The one genuine cross-team ask**, per v2 §13 item 1: the **Event Grid
-subscription** routing `Hearing_Resulted` into whichever queue this
-service creates. This service has no way to create that subscription
+subscription** routing `Hearing_Resulted` into this service's
+queue. This service has no way to create that subscription
 itself — Event Grid subscriptions are managed on the publisher/topic side
 (`cpp-context-results`'s topic, confirmed below), not something a consumer
 can self-serve.
@@ -166,8 +162,7 @@ key itself; recorded here only to confirm which topic platform/infra
 needs to route.
 
 **Client construction matches how this org actually talks to Service
-Bus** — the raw Azure SDK (`ServiceBusAdministrationClient`,
-`ServiceBusClientBuilder`, `ServiceBusProcessorClient`), the same way
+Bus** — the raw Azure SDK (`ServiceBusClientBuilder`, `ServiceBusProcessorClient`), the same way
 HRDS is built, not `spring-cloud-azure-stream-binder-servicebus`. This is
 a client-construction concern (how do you authenticate and connect in
 this environment), not a retry-policy one (§3.4 designs that fresh). It
@@ -182,7 +177,6 @@ embedded-key anywhere in Azure.
 service-bus:
   # Emulator vs Azure detected from the connection string (https = Azure,
   # sb:// = emulator) — same detection HRDS already uses.
-  admin-connection: ${AZURE_SERVICE_BUS_ADMIN_URI:Endpoint=sb://localhost:5300;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;}
   connection: ${AZURE_SERVICE_BUS_URI:Endpoint=sb://localhost;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;}
   queue-name: ${PCR_HEARING_RESULTED_QUEUE:pcr.hearing-resulted}
 ```
@@ -192,7 +186,7 @@ service-bus:
 @RequiredArgsConstructor
 public class HearingResultedServiceBusClientFactory {
 
-    private final ServiceBusProperties properties; // connection, admin-connection, queue-name
+    private final ServiceBusProperties properties; // connection, queue-name
 
     public ServiceBusProcessorClient processorClient(final Consumer<ServiceBusReceivedMessageContext> onMessage,
                                                        final Consumer<ServiceBusErrorContext> onError) {

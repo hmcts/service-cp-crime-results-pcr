@@ -37,17 +37,11 @@ public class HearingResultedServiceBusConsumer {
     private static final String HEARING_RESULTED_EVENT_TYPE = "Hearing_Resulted";
     private static final String ATTEMPT_PROPERTY = "attempt";
     private static final String MALFORMED_PAYLOAD_REASON = "Malformed HearingResultedEvent payload";
-    private static final Duration MAX_READINESS_WAIT = Duration.ofMinutes(2);
-    private static final Duration READINESS_POLL_INTERVAL = Duration.ofSeconds(2);
+    private static final Duration MAX_QUEUE_ACCESS_WAIT = Duration.ofMinutes(2);
+    private static final Duration QUEUE_ACCESS_POLL_INTERVAL = Duration.ofSeconds(2);
     private static final Duration FOLLOW_UP_TIME_TO_LIVE = Duration.ofHours(24);
-    // The Service Bus emulator's admin API can report itself connectable (isServiceBusReady)
-    // slightly before it finishes loading the queues declared in its mounted Config.json, so a
-    // single immediate queueExists check can lose that race in CI even though the queue is
-    // genuinely provisioned — poll briefly rather than failing on the first miss.
-    private static final Duration QUEUE_PROVISIONING_WAIT = Duration.ofSeconds(15);
-    private static final Duration QUEUE_PROVISIONING_POLL_INTERVAL = Duration.ofSeconds(1);
 
-    private final ServiceBusProvisioningService provisioningService;
+    private final QueueAccessChecker queueAccessChecker;
     private final ServiceBusClientFactory clientFactory;
     private final ServiceBusProperties properties;
     private final ResultsIngestionService ingestionService;
@@ -56,7 +50,6 @@ public class HearingResultedServiceBusConsumer {
     private final UUIDService uuidService;
 
     private ServiceBusProcessorClient processorClient;
-    private int maxDeliveryCount;
 
     @PostConstruct
     public void initialise() {
@@ -64,35 +57,29 @@ public class HearingResultedServiceBusConsumer {
             log.info("service-bus.auto-start-processors=false — skipping Service Bus initialisation");
             return;
         }
-        awaitServiceBusReady();
-        ensureQueueProvisioned();
-        maxDeliveryCount = provisioningService.maxDeliveryCountOf(ServiceBusProperties.QUEUE_NAME);
+        awaitQueueAccess();
         processorClient = clientFactory.processorClientBuilder()
                 .processMessage(this::processMessage)
                 .processError(this::processError)
                 .buildProcessorClient();
         processorClient.start();
-        log.info("HearingResultedServiceBusConsumer started on pcr queue:{} maxDeliveryCount:{}",
-                ServiceBusProperties.QUEUE_NAME, maxDeliveryCount);
+        log.info("HearingResultedServiceBusConsumer started on pcr queue:{}", ServiceBusProperties.QUEUE_NAME);
     }
 
-    private void awaitServiceBusReady() {
-        await().atMost(MAX_READINESS_WAIT)
-                .pollInterval(READINESS_POLL_INTERVAL)
-                .until(provisioningService::isServiceBusReady);
-    }
-
-    private void ensureQueueProvisioned() {
+    private void awaitQueueAccess() {
         try {
-            await().atMost(QUEUE_PROVISIONING_WAIT)
-                    .pollInterval(QUEUE_PROVISIONING_POLL_INTERVAL)
-                    .until(() -> provisioningService.queueExists(ServiceBusProperties.QUEUE_NAME));
+            await().atMost(maxQueueAccessWait())
+                    .pollInterval(QUEUE_ACCESS_POLL_INTERVAL)
+                    .until(() -> queueAccessChecker.canReceive() && queueAccessChecker.canSend());
         } catch (ConditionTimeoutException e) {
-            log.error("ensureQueueProvisioned queue {} does not exist — expected to be provisioned by Terraform",
-                    ServiceBusProperties.QUEUE_NAME);
+            log.error("Queue {} is not accessible or does not exist — expected to be provisioned by Terraform", ServiceBusProperties.QUEUE_NAME);
             throw new IllegalStateException("Queue " + ServiceBusProperties.QUEUE_NAME
-                    + " does not exist — expected to be provisioned by Terraform");
+                    + " is not accessible or does not exist — expected to be provisioned by Terraform", e);
         }
+    }
+
+    /* default */ Duration maxQueueAccessWait() {
+        return MAX_QUEUE_ACCESS_WAIT;
     }
 
     /* default */ void processMessage(final ServiceBusReceivedMessageContext context) {
@@ -127,7 +114,7 @@ public class HearingResultedServiceBusConsumer {
     }
 
     private boolean nativeDeliveryLimitReached(final ServiceBusReceivedMessage message) {
-        return message.getDeliveryCount() >= maxDeliveryCount;
+        return message.getDeliveryCount() >= properties.getMaxDeliveryCount();
     }
 
     private String correlationIdOf(final ServiceBusReceivedMessage message) {

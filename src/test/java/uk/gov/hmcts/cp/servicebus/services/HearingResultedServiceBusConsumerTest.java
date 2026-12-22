@@ -17,7 +17,6 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.junit.jupiter.api.BeforeEach;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.ObjectMapper;
 import uk.gov.hmcts.cp.exceptions.IncompleteHearingDetailsException;
 import uk.gov.hmcts.cp.filters.tracing.UUIDService;
@@ -35,10 +34,13 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -52,7 +54,7 @@ class HearingResultedServiceBusConsumerTest {
     private static final int MAX_DELIVERY_COUNT = 10;
 
     @Mock
-    private ServiceBusProvisioningService provisioningService;
+    private QueueAccessChecker queueAccessChecker;
     @Mock
     private ServiceBusClientFactory clientFactory;
     @Mock
@@ -88,93 +90,58 @@ class HearingResultedServiceBusConsumerTest {
 
     @BeforeEach
     void setUp() {
-        ReflectionTestUtils.setField(consumer, "maxDeliveryCount", MAX_DELIVERY_COUNT);
+        lenient().when(properties.getMaxDeliveryCount()).thenReturn(MAX_DELIVERY_COUNT);
     }
 
     @Test
-    void initialise_should_skipEntirely_whenAutoStartProcessorsDisabled() {
+    void disabled_processors_should_skip_the_queue_check() {
         when(properties.isAutoStartProcessors()).thenReturn(false);
 
         consumer.initialise();
 
-        verify(provisioningService, never()).isServiceBusReady();
-        verify(provisioningService, never()).queueExists(any());
-        verify(clientFactory, never()).processorClientBuilder();
+        verifyNoInteractions(queueAccessChecker, clientFactory);
     }
 
     @Test
-    void initialise_should_provisionAndStartProcessor_whenServiceBusReadyImmediately() {
-        when(properties.isAutoStartProcessors()).thenReturn(true);
-        when(provisioningService.isServiceBusReady()).thenReturn(true);
-        when(provisioningService.queueExists(ServiceBusProperties.QUEUE_NAME)).thenReturn(true);
+    void accessible_queue_should_start_the_processor() {
+        givenProcessorsEnabled(Duration.ofSeconds(10));
+        when(queueAccessChecker.canReceive()).thenReturn(true);
+        when(queueAccessChecker.canSend()).thenReturn(true);
         givenProcessorBuilder();
 
         consumer.initialise();
 
-        verify(provisioningService).queueExists(ServiceBusProperties.QUEUE_NAME);
         verify(processorClient).start();
     }
 
     @Test
-    void initialise_should_fetchAndStoreNativeMaxDeliveryCount() {
-        when(properties.isAutoStartProcessors()).thenReturn(true);
-        when(provisioningService.isServiceBusReady()).thenReturn(true);
-        when(provisioningService.queueExists(ServiceBusProperties.QUEUE_NAME)).thenReturn(true);
-        when(provisioningService.maxDeliveryCountOf(ServiceBusProperties.QUEUE_NAME)).thenReturn(MAX_DELIVERY_COUNT);
+    void queue_check_should_be_retried_until_access_is_available() {
+        givenProcessorsEnabled(Duration.ofSeconds(10));
+        when(queueAccessChecker.canReceive()).thenReturn(false, true);
+        when(queueAccessChecker.canSend()).thenReturn(true);
         givenProcessorBuilder();
 
         consumer.initialise();
 
-        assertThat(ReflectionTestUtils.getField(consumer, "maxDeliveryCount")).isEqualTo(MAX_DELIVERY_COUNT);
-    }
-
-    @Test
-    void initialise_should_pollUntilReady_beforeCheckingQueue() {
-        when(properties.isAutoStartProcessors()).thenReturn(true);
-        when(provisioningService.isServiceBusReady()).thenReturn(false, false, true);
-        when(provisioningService.queueExists(any())).thenReturn(true);
-        givenProcessorBuilder();
-
-        consumer.initialise();
-
-        verify(provisioningService, times(3)).isServiceBusReady();
-        verify(provisioningService).queueExists(any());
+        verify(queueAccessChecker, times(2)).canReceive();
         verify(processorClient).start();
     }
 
     @Test
-    void initialise_should_propagateException_whenQueueExistsCheckFails() {
-        when(properties.isAutoStartProcessors()).thenReturn(true);
-        when(provisioningService.isServiceBusReady()).thenReturn(true);
-        doThrow(new RuntimeException("boom")).when(provisioningService).queueExists(any());
+    void unreadable_queue_should_fail_startup() {
+        givenProcessorsEnabled(Duration.ofSeconds(3));
+        when(queueAccessChecker.canReceive()).thenReturn(false);
 
-        assertThatThrownBy(() -> consumer.initialise())
-                .isInstanceOf(RuntimeException.class)
-                .hasMessage("boom");
-
-        verify(processorClient, never()).start();
+        assertStartupFails();
     }
 
     @Test
-    void initialise_should_throwIllegalStateException_whenQueueDoesNotExist() {
-        when(properties.isAutoStartProcessors()).thenReturn(true);
-        when(provisioningService.isServiceBusReady()).thenReturn(true);
-        when(provisioningService.queueExists(ServiceBusProperties.QUEUE_NAME)).thenReturn(false);
+    void unsendable_queue_should_fail_startup() {
+        givenProcessorsEnabled(Duration.ofSeconds(3));
+        when(queueAccessChecker.canReceive()).thenReturn(true);
+        when(queueAccessChecker.canSend()).thenReturn(false);
 
-        assertThatThrownBy(() -> consumer.initialise())
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining(ServiceBusProperties.QUEUE_NAME)
-                .hasMessageContaining("Terraform");
-
-        verify(clientFactory, never()).processorClientBuilder();
-        verify(processorClient, never()).start();
-    }
-
-    private void givenProcessorBuilder() {
-        when(clientFactory.processorClientBuilder()).thenReturn(processorClientBuilder);
-        when(processorClientBuilder.processMessage(any())).thenReturn(processorClientBuilder);
-        when(processorClientBuilder.processError(any())).thenReturn(processorClientBuilder);
-        when(processorClientBuilder.buildProcessorClient()).thenReturn(processorClient);
+        assertStartupFails();
     }
 
     @Test
@@ -372,5 +339,25 @@ class HearingResultedServiceBusConsumerTest {
     private String unrecognizedEventTypeJson() {
         final HearingResultedEvent event = new HearingResultedEvent().id("evt-1").eventType("Some_Other_Event");
         return objectMapper.writeValueAsString(event);
+    }
+
+    private void givenProcessorBuilder() {
+        when(clientFactory.processorClientBuilder()).thenReturn(processorClientBuilder);
+        when(processorClientBuilder.processMessage(any())).thenReturn(processorClientBuilder);
+        when(processorClientBuilder.processError(any())).thenReturn(processorClientBuilder);
+        when(processorClientBuilder.buildProcessorClient()).thenReturn(processorClient);
+    }
+
+    private void givenProcessorsEnabled(final Duration maxQueueAccessWait) {
+        when(properties.isAutoStartProcessors()).thenReturn(true);
+        doReturn(maxQueueAccessWait).when(consumer).maxQueueAccessWait();
+    }
+
+    private void assertStartupFails() {
+        assertThatThrownBy(() -> consumer.initialise())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(ServiceBusProperties.QUEUE_NAME)
+                .hasMessageContaining("Terraform");
+        verify(clientFactory, never()).processorClientBuilder();
     }
 }
