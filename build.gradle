@@ -1,7 +1,7 @@
 plugins {
   id 'application'
   id 'java'
-  id 'org.springframework.boot' version '4.2.0'
+  id 'org.springframework.boot' version '4.2.1'
   id 'io.spring.dependency-management' version '1.1.7'
   id 'jacoco'
   id 'maven-publish'
@@ -72,7 +72,7 @@ dependencies {
 
   implementation 'com.azure:azure-messaging-servicebus:7.19.2'
   implementation 'com.azure:azure-identity:1.19.1'
-  implementation 'org.awaitility:awaitility:4.4.0'
+  implementation 'org.awaitility:awaitility:4.4.1'
 
   implementation 'com.nimbusds:nimbus-jose-jwt:10.11.1' // Entra access token validation
 }
