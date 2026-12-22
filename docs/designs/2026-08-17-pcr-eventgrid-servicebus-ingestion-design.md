@@ -82,16 +82,18 @@ public contract are unaffected.
 ### 2.2 Provisioning
 
 **Both the Event Grid event subscription and the Service Bus queue are provisioned via
-Terraform** (IaC). The app never creates the queue itself — at startup it only verifies the queue
-exists (`ServiceBusProvisioningService.queueExists`) and fails startup if it doesn't, naming
-Terraform as the expected owner. Uses the existing shared per-environment Service Bus namespace —
+Terraform** (IaC), the queue in `cpp-terraform-azurerm-servicebus`. The app never creates the queue
+itself — at startup it checks it can read from and send to the queue (`QueueAccessChecker`) and
+fails startup if it can't, naming Terraform as the expected owner. It needs only `Azure Service Bus
+Data Sender` and `Azure Service Bus Data Receiver` on the queue. Uses the shared per-environment
+Common Platform namespace (`asb-dev-ccp-01`, `asb-sit-ccp-01`; PRP and PRD names to be confirmed) —
 only the queue itself belongs solely to PCR, not the namespace.
 
 | Property | Value for `pcr.hearing-resulted` | Why |
 | --- | --- | --- |
 | Receive mode | Peek-lock (client-side, not a queue property) | Required for at-least-once delivery and for `maxDeliveryCount`/dead-lettering to apply |
 | `LockDuration` | `1 minute` | Only needs to cover one completeness check |
-| `MaxDeliveryCount` | `10` | Native redelivery for outright failures — separate from `service-bus.max-tries` below |
+| `MaxDeliveryCount` | `10` | Native redelivery for outright failures — separate from `service-bus.max-tries` below. `service-bus.max-delivery-count` must match it |
 | `DefaultMessageTimeToLive` | `10 minutes` | Fine for a first-attempt message, too short for the retry tail — see below |
 | `DeadLetteringOnMessageExpiration` | `true` | Without it an expired message is deleted with no trace |
 

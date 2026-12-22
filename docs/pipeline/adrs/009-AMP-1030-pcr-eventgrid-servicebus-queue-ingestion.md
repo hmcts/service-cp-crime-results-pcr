@@ -45,14 +45,13 @@ independent Event Grid event subscription:
   decision, tracked as AMP-1053 — not something this repo's code can do.
 - **Both the Event Grid event subscription and the Service Bus queue are provisioned via
   Terraform (IaC)** — the same shared per-environment Service Bus namespace as before. The app
-  never creates the queue itself: at startup it only verifies the queue exists
-  (`ServiceBusProvisioningService.queueExists`) and fails startup if it doesn't, naming Terraform
-  as the expected owner. This keeps the app off `Manage`-level Service Bus permissions it would
+  never creates the queue itself: at startup it checks it can read from and send to the queue
+  (`QueueAccessChecker`) and fails startup if it can't, naming Terraform as the expected owner. This keeps the app off `Manage`-level Service Bus permissions it would
   otherwise only need for a create call it should never actually have to make, and avoids an
   ordering problem for the Event Grid event subscription's `service_bus_queue_endpoint_id`, which
   must reference the queue as a real resource — a queue the app only creates at runtime wouldn't
   exist yet when Terraform first applies. The queue's durability settings (`LockDuration` `PT1M`,
-  `MaxDeliveryCount` 10, `DefaultMessageTimeToLive` `PT10M`, `DeadLetteringOnMessageExpiration`
+  `MaxDeliveryCount` 10 (matched by `service-bus.max-delivery-count`), `DefaultMessageTimeToLive` `PT10M`, `DeadLetteringOnMessageExpiration`
   `true`) are set on the Terraform resource.
 - **Managed Identity throughout** — no connection strings, SAS tokens, or account keys.
 
@@ -68,9 +67,8 @@ independent Event Grid event subscription:
   Event Grid event subscription are entirely its own to provision, on its own timeline.
 - The queue's existence at app startup depends on Terraform having already run in that
   environment — first-time environment setup must apply Terraform before the app's first deploy,
-  not after. `ServiceBusProvisioningService.isServiceBusReady`/`queueExists` still call the
-  administration client for read-only checks, so the exact minimum Service Bus role for the app's
-  identity is a DevOps decision, not yet finalised.
+  not after. The app's identity needs `Azure Service Bus Data Sender` and `Azure Service Bus Data
+  Receiver` on the queue, also granted by Terraform.
 
 ## Alternatives considered
 
