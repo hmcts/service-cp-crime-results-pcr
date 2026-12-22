@@ -51,6 +51,8 @@ class HearingResultedServiceBusConsumerTest {
     private static final UUID USER_ID = UUID.fromString("00000000-0000-0000-0000-000000000099");
     private static final String GENERATED_CORRELATION_ID = "00000000-0000-0000-0000-000000000077";
     private static final String EXISTING_CORRELATION_ID = "00000000-0000-0000-0000-000000000088";
+    private static final String CP_CORRELATION_ID = "00000000-0000-0000-0000-000000000099";
+    private static final String CP_PROPERTY_MIXED_CASE = "CppClientCorrelationId";
     private static final int MAX_DELIVERY_COUNT = 10;
 
     @Mock
@@ -232,6 +234,64 @@ class HearingResultedServiceBusConsumerTest {
     }
 
     @Test
+    void processMessage_should_useCommonPlatformProperty_whenNativeCorrelationIdMissing() {
+        when(properties.getMaxTries()).thenReturn(24);
+        givenMessage(hearingResultedEventJson(), 1);
+        when(message.getApplicationProperties())
+                .thenReturn(Map.of("attempt", 1, CP_PROPERTY_MIXED_CASE, CP_CORRELATION_ID));
+        givenFollowUpAfterIncompleteHearing();
+
+        consumer.processMessage(context);
+
+        verify(senderClient).sendMessage(messageCaptor.capture());
+        assertThat(messageCaptor.getValue().getCorrelationId()).isEqualTo(CP_CORRELATION_ID);
+    }
+
+    @Test
+    void processMessage_should_preferNativeCorrelationId_whenBothPresent() {
+        when(properties.getMaxTries()).thenReturn(24);
+        givenMessage(hearingResultedEventJson(), 1);
+        when(message.getCorrelationId()).thenReturn(EXISTING_CORRELATION_ID);
+        when(message.getApplicationProperties())
+                .thenReturn(Map.of("attempt", 1, CP_PROPERTY_MIXED_CASE, CP_CORRELATION_ID));
+        givenFollowUpAfterIncompleteHearing();
+
+        consumer.processMessage(context);
+
+        verify(senderClient).sendMessage(messageCaptor.capture());
+        assertThat(messageCaptor.getValue().getCorrelationId()).isEqualTo(EXISTING_CORRELATION_ID);
+    }
+
+    @Test
+    void processMessage_should_generateCorrelationId_whenCommonPlatformPropertyFailsTheRule() {
+        when(properties.getMaxTries()).thenReturn(24);
+        givenMessage(hearingResultedEventJson(), 1);
+        when(message.getApplicationProperties())
+                .thenReturn(Map.of("attempt", 1, CP_PROPERTY_MIXED_CASE, "too-short"));
+        givenGeneratedCorrelationId();
+        givenFollowUpAfterIncompleteHearing();
+
+        consumer.processMessage(context);
+
+        verify(senderClient).sendMessage(messageCaptor.capture());
+        assertThat(messageCaptor.getValue().getCorrelationId()).isEqualTo(GENERATED_CORRELATION_ID);
+    }
+
+    @Test
+    void processMessage_should_generateCorrelationId_whenNativeCorrelationIdFailsTheRule() {
+        when(properties.getMaxTries()).thenReturn(24);
+        givenMessage(hearingResultedEventJson(), 1);
+        when(message.getCorrelationId()).thenReturn("too-short");
+        givenGeneratedCorrelationId();
+        givenFollowUpAfterIncompleteHearing();
+
+        consumer.processMessage(context);
+
+        verify(senderClient).sendMessage(messageCaptor.capture());
+        assertThat(messageCaptor.getValue().getCorrelationId()).isEqualTo(GENERATED_CORRELATION_ID);
+    }
+
+    @Test
     void processMessage_should_deadLetter_whenIncompleteAndAttemptsExhausted() {
         when(properties.getMaxTries()).thenReturn(24);
         givenMessage(hearingResultedEventJson(), 24);
@@ -319,6 +379,13 @@ class HearingResultedServiceBusConsumerTest {
         when(message.getApplicationProperties())
                 .thenReturn(attempt == null ? Map.of() : Map.of("attempt", attempt));
         when(message.getDeliveryCount()).thenReturn(deliveryCount);
+    }
+
+    private void givenFollowUpAfterIncompleteHearing() {
+        doThrow(new IncompleteHearingDetailsException(HEARING_ID))
+                .when(ingestionService).ingestAndPersistOnce(HEARING_ID, HEARING_DAY);
+        when(retryService.getNextTryTime(1)).thenReturn(OffsetDateTime.parse("2026-07-28T10:00:02Z"));
+        when(clientFactory.senderClient()).thenReturn(senderClient);
     }
 
     private void givenGeneratedCorrelationId() {

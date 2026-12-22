@@ -16,6 +16,7 @@ import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import uk.gov.hmcts.cp.filters.tracing.CorrelationId;
 import uk.gov.hmcts.cp.filters.tracing.TracingFilter;
 import uk.gov.hmcts.cp.filters.tracing.UUIDService;
 import uk.gov.hmcts.cp.openapi.model.HearingResultedEvent;
@@ -25,6 +26,8 @@ import uk.gov.hmcts.cp.services.ingestion.ResultsIngestionService;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 import static org.awaitility.Awaitility.await;
@@ -118,8 +121,25 @@ public class HearingResultedServiceBusConsumer {
     }
 
     private String correlationIdOf(final ServiceBusReceivedMessage message) {
-        final String correlationId = message.getCorrelationId();
-        return correlationId != null ? correlationId : uuidService.randomString();
+        String correlationId = message.getCorrelationId();
+        if (!CorrelationId.isValid(correlationId)) {
+            correlationId = commonPlatformCorrelationId(message);
+        }
+        if (!CorrelationId.isValid(correlationId)) {
+            correlationId = uuidService.randomString();
+            log.info("No usable correlation ID on the message. Generated correlationId:{}", correlationId);
+        }
+        return correlationId;
+    }
+
+    private String commonPlatformCorrelationId(final ServiceBusReceivedMessage message) {
+        return message.getApplicationProperties().entrySet().stream()
+                .filter(entry -> CorrelationId.COMMON_PLATFORM_CORRELATION_ID.equalsIgnoreCase(entry.getKey()))
+                .map(Map.Entry::getValue)
+                .filter(Objects::nonNull)
+                .map(Object::toString)
+                .findFirst()
+                .orElse(null);
     }
 
     private void handle(final ServiceBusReceivedMessageContext context, final ServiceBusReceivedMessage message,
